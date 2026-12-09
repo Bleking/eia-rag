@@ -1,0 +1,70 @@
+# 고용보험법 RAG 설정
+# 경로는 이 파일이 있는 디렉터리 기준 상대 경로로 해석한다.
+
+documents:
+  path: data/raw                 # 폴더 또는 단일 파일
+  extensions: [".pdf", ".txt", ".md"]
+  pdf:
+    mode: page                   # PyPDFLoader(mode="page")
+    extraction_mode: layout      # PyPDFLoader(extraction_mode="layout")
+    min_chars_per_page: 20       # 페이지 평균 글자 수가 이보다 적으면 스캔 PDF로 보고 건너뜀
+  # 추출 텍스트에서 지울 머리말·꼬리말 줄 (정규식, 줄 단위 전체 일치)
+  strip_line_patterns:
+    - '^\s*법제처\s+-?\s*\d+\s*(?:/\s*\d+\s*)?-?\s+국가법령정보센터\s*$'   # 꼬리말: 법제처  - 1/29 -  국가법령정보센터
+    - '^\s*고용보험법\s*$'                                                 # 매 쪽 머리말 (법령명만 있는 줄)
+    - '^\s*-?\s*\d+\s*/\s*\d+\s*-?\s*$'
+
+chunking:
+  strategy: law_article_full     # law_article_full | law_article | recursive  (기본: 조 하나 = 청크 하나, 조문이 잘리지 않게)
+  unit: characters               # chunk_size, chunk_overlap 단위 (문자 수)
+  chunk_size: 800
+  chunk_overlap: 120
+  # law_article: 조(條) 경계로 먼저 나누고, chunk_size를 넘는 조문만 재귀 분할한다.
+  # law_article_full: 조(條) 하나 = 청크 하나. 길어도 나누지 않는다 (긴 입력을 받는 임베딩 모델용, chunk_size 무시).
+  # 조문이 없는 문서(일반 텍스트/Markdown)는 자동으로 recursive로 처리한다.
+
+embedding:
+  provider: huggingface
+  model: BAAI/bge-m3             # 1024차원, 최대 8192토큰 (이전: nlpai-lab/KoE5, 512토큰)
+  query_prefix: ""               # BGE-M3 dense 검색은 접두어 없음 (KoE5는 "query: "/"passage: " 필요)
+  passage_prefix: ""
+  device: auto                   # auto | cuda | cpu
+  batch_size: 4                  # 4GB GPU 기준. 메모리가 넉넉하면 늘려도 된다
+  normalize: true
+
+vectordb:
+  provider: chroma
+  persist_directory: data/index/chroma
+  collection_prefix: eia_law     # 실제 컬렉션 이름 = prefix + "_" + 인덱스 지문(임베딩 모델·청킹 설정 해시)
+
+retrieval:
+  mode: hybrid                   # vector | bm25 | hybrid (hybrid = 벡터 + KiwiBM25, RRF 결합)
+  candidate_k: 12                # 리랭커에 넘길 후보 수 (리랭커가 없으면 final_k만 사용)
+  final_k: 4                     # LLM에 전달할 최종 청크 수
+  rrf_k: 60
+  filter: null                   # 예: {"chapter": "제4장 실업급여"}
+
+reranker:
+  enabled: true                  # false 이면 검색 상위 final_k 개를 바로 사용
+  model: BAAI/bge-reranker-v2-m3
+  device: auto
+  max_length: 2048               # 조 단위 청크를 자르지 않고 점수화 (최장 조문 약 1,350토큰)
+  batch_size: 4
+  min_score: 0.05                # 최고 재정렬 점수가 이보다 낮으면 근거 부족으로 보고 LLM을 호출하지 않음 (0이면 비활성)
+
+llm:
+  provider: openai               # upstage | openai
+  # openai: 환경 변수 OPENAI_API_KEY, upstage: 환경 변수 UPSTAGE_API_KEY
+  model: gpt-5.4-mini            # upstage로 바꿀 때: solar-mini-4-5 (Upstage 공식 별칭)
+  temperature: null              # null이면 보내지 않음 (GPT-5 계열 추론 모델은 기본값만 허용). upstage는 0.1 권장
+  max_tokens: 2048               # 추론 토큰도 포함되므로 너무 작으면 답변이 비어 있을 수 있음
+  reasoning_effort: low          # null(생략) | none | minimal | low | medium | high  (모델마다 허용 값이 다름)
+  timeout: 60
+
+api:
+  host: 127.0.0.1
+  port: 8000
+
+logging:
+  level: INFO
+  file: logs/rag.log

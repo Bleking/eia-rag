@@ -1,0 +1,18 @@
+# 비교용 구성: BGE-M3 + 조 단위 청킹(조 하나 = 청크 하나)
+#   python main.py --config config.bge-m3.yaml ingest
+#   python main.py --config config.bge-m3.yaml ask "질문"
+# config.yaml의 값을 이어받고 아래 값만 덮어쓴다. 인덱스 지문이 달라 별도 컬렉션에 색인된다.
+extends: config.yaml
+
+chunking:
+  strategy: law_article_full     # 조문을 길이 때문에 나누지 않음 (고용보험법 최장 조문 약 1,350 토큰)
+
+embedding:
+  model: BAAI/bge-m3             # 최대 입력 8,192 토큰, 1024차원 dense
+  query_prefix: ""               # BGE-M3 dense 검색은 접두어 없음
+  passage_prefix: ""
+  batch_size: 4                  # 긴 조문을 한 번에 임베딩하므로 작게
+
+reranker:
+  max_length: 2048               # bge-reranker-v2-m3는 최대 8,192. 조 전체를 보고 재정렬
+  batch_size: 4

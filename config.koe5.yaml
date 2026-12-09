@@ -1,0 +1,17 @@
+# 비교 기준(이전 기본값): KoE5 + 800자 분할 + 리랭커 512토큰
+#   python scripts/eval_retrieval.py --configs config.koe5.yaml config.yaml
+# config.yaml의 값을 이어받고 아래 값만 덮어쓴다. 인덱스 지문이 달라 별도 컬렉션에 색인된다.
+extends: config.yaml
+
+chunking:
+  strategy: law_article          # 800자가 넘는 조문은 항 경계 우선으로 재귀 분할
+
+embedding:
+  model: nlpai-lab/KoE5          # 최대 입력 512토큰
+  query_prefix: "query: "        # E5 계열은 질의/문서 접두어 필요
+  passage_prefix: "passage: "
+  batch_size: 16
+
+reranker:
+  max_length: 512
+  batch_size: 8

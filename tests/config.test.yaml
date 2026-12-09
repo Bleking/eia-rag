@@ -1,0 +1,9 @@
+# 테스트 전용 설정: 가상 문서 + 별도 테스트 인덱스
+extends: ../config.yaml
+documents:
+  path: fixtures/docs
+vectordb:
+  persist_directory: .index/chroma
+  collection_prefix: test_law
+logging:
+  file: null
