@@ -21,7 +21,7 @@ class CrossEncoderReranker:
         logger.info("리랭커 로드: %s (device=%s, max_length=%d)", model_name, self.device, max_length)
         self.model = CrossEncoder(model_name, device=self.device, max_length=max_length, model_kwargs=kwargs)
 
-    def rerank(self, query: str, docs: list[Document], top_n: int) -> list[tuple[Document, float]]:
+    def score(self, query: str, docs: list[Document]) -> list[float]:
         if not docs:
             return []
         import torch
@@ -30,7 +30,10 @@ class CrossEncoderReranker:
             [(query, d.page_content) for d in docs], activation_fn=torch.nn.Sigmoid(),
             batch_size=self.batch_size, show_progress_bar=False,
         )
-        ranked = sorted(zip(docs, (float(s) for s in scores)), key=lambda x: x[1], reverse=True)
+        return [float(s) for s in scores]
+
+    def rerank(self, query: str, docs: list[Document], top_n: int) -> list[tuple[Document, float]]:
+        ranked = sorted(zip(docs, self.score(query, docs)), key=lambda x: x[1], reverse=True)
         return ranked[:top_n]
 
 def build_reranker(cfg: dict) -> Reranker | None:

@@ -1,0 +1,6 @@
+# 비교용: 현재 기본 구성에서 참조 조문 확장만 끈 구성
+#   python scripts/eval_retrieval.py --configs eval/config.no-ref.yaml config.yaml
+extends: ../config.yaml
+retrieval:
+  ref_expansion:
+    enabled: false

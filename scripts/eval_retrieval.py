@@ -8,6 +8,10 @@
 - full@N   : 최종 결과로 gold 조문의 모든 조각이 LLM에 전달되는가 (조각으로 나뉜 조문의 누락 여부)
 - rank     : 최종 결과에서 gold 조문의 첫 순위 (없으면 -)
 - MRR      : 1/rank 평균
+- need_all : need(답에 함께 필요한 조문들)가 있는 질문에서, 그 조문이 **모두** LLM에 전달되는가
+             (전달 = 최종 결과 + 참조 조문 확장분)
+- refs_avg : 질문당 참조 조문 확장으로 덧붙은 조문 수 평균 (입력 길이 증가의 대략적 지표)
+hit·rank·MRR은 참조 조문 확장분을 빼고 계산하고, full·need_all은 확장분까지 포함해 계산한다.
 구성마다 모델을 내리고 GPU 메모리를 비운 뒤 다음 구성을 실행한다. 결과는 logs/eval/에 JSON으로 저장한다.
 """
 from __future__ import annotations
@@ -58,17 +62,23 @@ def evaluate(config_path: str, questions: list[dict]) -> dict:
     for item in questions:
         gold = item["gold"]
         cands = pipe.retriever.retrieve(item["q"], cand_k)
-        final = pipe.retrieve(item["q"]).hits
+        all_hits = pipe.retrieve(item["q"]).hits
+        final = [h for h in all_hits if not h.ref_from]
+        refs = [h for h in all_hits if h.ref_from]
         final_arts = [article_no(h.doc.metadata.get("article")) for h in final]
+        delivered_arts = set(final_arts) | {article_no(h.doc.metadata.get("article")) for h in refs}
+        need = item.get("need")
         rank = next((i for i, a in enumerate(final_arts, 1) if a in gold), None)
         hit_art = final_arts[rank - 1] if rank else None
-        delivered = {h.chunk_id for h in final}
+        delivered = {h.chunk_id for h in all_hits}
         rows.append({
             "q": item["q"], "gold": gold, "where": item.get("where"),
             "cand": any(article_no(h.doc.metadata.get("article")) in gold for h in cands),
             "hit": rank is not None, "rank": rank,
             "full": bool(hit_art) and parts_of.get(hit_art, set()) <= delivered,
             "parts": len(parts_of.get(gold[0], ())),
+            "need": need, "need_all": (set(need) <= delivered_arts) if need else None,
+            "refs": sorted({article_no(h.doc.metadata.get("article")) for h in refs}),
             "final": [f"{a}({h.scores.get('rerank_score', 0):.2f})" for a, h in zip(final_arts, final)],
         })
     elapsed = time.perf_counter() - t0
@@ -79,7 +89,11 @@ def evaluate(config_path: str, questions: list[dict]) -> dict:
         "reranker_max_length": cfg["reranker"]["max_length"],
         f"cand@{cand_k}": sum(x["cand"] for x in rows) / n, f"hit@{final_k}": sum(x["hit"] for x in rows) / n,
         f"full@{final_k}": sum(x["full"] for x in rows) / n,
-        "MRR": sum(1 / x["rank"] for x in rows if x["rank"]) / n, "sec_per_query": elapsed / n,
+        "MRR": sum(1 / x["rank"] for x in rows if x["rank"]) / n,
+        "need_all": (sum(x["need_all"] for x in need_rows) / len(need_rows)) if (need_rows := [x for x in rows if x["need"]]) else "-",
+        "refs_avg": sum(len(x["refs"]) for x in rows) / n,
+        "ref_expansion": bool((r.get("ref_expansion") or {}).get("enabled")),
+        "sec_per_query": elapsed / n,
     }
     del pipe
     gc.collect()
@@ -111,7 +125,7 @@ def main() -> None:
         vals = [r["summary"][k] for r in results]
         print(f"| {k} | " + " | ".join(f"{v:.2f}" if isinstance(v, float) else str(v) for v in vals) + " |")
 
-    print("\n## 질문별 (O=적중, F=조문 전체 전달, 숫자=순위)")
+    print("\n## 질문별 (O=적중, F=조문 전체 전달, 숫자=순위, +=참조 조문으로 덧붙은 조문)")
     head = " | ".join(r["summary"]["config"] for r in results)
     print(f"| # | 질문 | gold | 위치 | {head} |")
     print("|---|---|---|---|" + "---|" * len(results))
@@ -120,6 +134,10 @@ def main() -> None:
         for r in results:
             x = r["rows"][i]
             mark = (f"O{x['rank']}" if x["hit"] else ("후보만" if x["cand"]  else "X")) + ("F" if x["full"] else "")
+            if x["need"]:
+                mark += " 필요조문" + ("✅" if x["need_all"] else "❌")
+            if x["refs"]:
+                mark += " +" + ",".join(x["refs"])
             cells.append(mark)
         print(f"| {i + 1} | {q['q']} | {','.join(q['gold'])} | {q.get('where')} | " + " | ".join(cells) + " |")
 

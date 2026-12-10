@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 class Hit:
     doc: Document
     scores: dict = field(default_factory=dict)
+    ref_from: str | None = None  # 참조 조문 확장으로 덧붙인 경우, 이 조문을 참조한 조문 (예: "제40조")
 
     @property
     def chunk_id(self) -> str:
@@ -58,6 +59,15 @@ class Retriever:
             self._bm25_count = count
             logger.info("KiwiBM25 인덱스 생성: 청크 %d개", len(docs))
         return self._bm25
+
+    def corpus(self) -> list[Document]:
+        """컬렉션의 전체 청크 (BM25 인덱스와 같은 목록을 재사용)."""
+        if self.mode != "vector":
+            return self._bm25_retriever().docs
+        count = self.store.count()
+        if getattr(self, "_corpus_count", None) != count:
+            self._corpus, self._corpus_count = self.store.all_documents(), count
+        return self._corpus
 
     def _bm25_search(self, query: str, k: int, where: dict | None) -> list[Hit]:
         bm25 = self._bm25_retriever()

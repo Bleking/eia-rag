@@ -43,6 +43,10 @@ retrieval:
   final_k: 4                     # LLM에 전달할 최종 청크 수
   rrf_k: 60
   filter: null                   # 예: {"chapter": "제4장 실업급여"}
+  ref_expansion:                 # 최종 결과 조문이 "제N조에 따른 …"으로 참조하는 같은 법 조문을 덧붙인다
+    enabled: true
+    max_refs: 3                  # 덧붙이는 최대 조문 수 (리랭커 점수 순)
+    min_score: 0.0               # 참조 조문의 리랭커 점수가 이보다 낮으면 넣지 않음 (0이면 점수와 무관하게 max_refs까지)
 
 reranker:
   enabled: true                  # false 이면 검색 상위 final_k 개를 바로 사용

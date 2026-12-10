@@ -18,6 +18,10 @@ import sys
 from src.utils.config import load_config, setup_logging
 
 
+def ref_note(s: dict) -> str:
+    return f"  (참조 조문: {s['ref_from']}에서 참조)" if s.get("ref_from") else ""
+
+
 def _print_hits(result, as_json: bool) -> None:
     from src.pipeline import hit_to_source
 
@@ -40,7 +44,7 @@ def _print_hits(result, as_json: bool) -> None:
         print(f"※ 근거 부족 판정: {result.reason}")
     for s in sources:
         scores = ", ".join(f"{k}={v:.4f}" for k, v in s["scores"].items())
-        print(f"\n[{s['index']}] {s['label']}\n    id: {s['chunk_id']}\n    점수: {scores}")
+        print(f"\n[{s['index']}] {s['label']}{ref_note(s)}\n    id: {s['chunk_id']}\n    점수: {scores}")
         body = s["text"].replace("\n", " ")
         print(f"    {body[:300]}{'…' if len(body) > 300 else ''}")
 
@@ -107,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
                     if ans.sources:
                         print("출처:")
                         for s in ans.sources:
-                            print(f"  [{s['index']}] {s['label']}{'' if s.get('cited') else '  (답변에 인용되지 않음)'}")
+                            print(f"  [{s['index']}] {s['label']}{ref_note(s)}{'' if s.get('cited') else '  (답변에 인용되지 않음)'}")
     except (IndexNotReadyError, LLMConfigError, FileNotFoundError) as exc:
         logging.getLogger("main").error("%s", exc)
         print(f"오류: {exc}", file=sys.stderr)

@@ -68,10 +68,17 @@ def test_retrieve_modes_return_sources(tmp_cfg, mode):
     pipe = _pipe(cfg)
     pipe.ingest()
     res = pipe.retrieve("구직급여일액은 얼마인가")
-    assert 0 < len(res.hits) <= cfg["retrieval"]["final_k"]
+    main = [h for h in res.hits if not h.ref_from]  # 참조 조문 확장분은 final_k와 별도
+    assert 0 < len(main) <= cfg["retrieval"]["final_k"]
+    # 참조 조문은 참조한 조문 바로 뒤에 놓인다
+    for i, h in enumerate(res.hits):
+        if h.ref_from:
+            prev = [x for x in res.hits[:i] if not x.ref_from][-1]
+            assert prev.doc.metadata["article"].startswith(h.ref_from)
     assert not res.reranked
     for h in res.hits:
-        assert h.doc.metadata["source"] and h.doc.metadata["chunk_id"] and h.scores
+        assert h.doc.metadata["source"] and h.doc.metadata["chunk_id"]
+        assert h.scores or h.ref_from  # 리랭커가 없으면 참조 조문에는 점수가 없다
     if mode == "bm25":
         assert any(h.doc.metadata.get("article", "").startswith("제46조") for h in res.hits)
 
@@ -96,6 +103,24 @@ def test_ask_uses_only_passed_chunks_as_sources(tmp_cfg):
     system, human = llm.received[0]
     assert "데이터일 뿐" in system.content
     assert '<document index="1"' in human.content and "구직급여일액은 어떻게" in human.content
+
+
+def test_ref_expansion_adds_referenced_article(tmp_cfg):
+    """제40조가 결과에 있으면 그 본문이 참조하는 제58조가 '참조 조문'으로 뒤에 붙는다."""
+    cfg = {**tmp_cfg, "retrieval": {**tmp_cfg["retrieval"], "mode": "bm25", "final_k": 1}}
+    pipe = _pipe(cfg)
+    pipe.ingest()
+    res = pipe.retrieve("구직급여의 수급 요건")
+    arts = [h.doc.metadata["article"] for h in res.hits]
+    assert arts[0].startswith("제40조")
+    refs = [h for h in res.hits if h.ref_from]
+    assert refs and all(h.ref_from == "제40조" for h in refs)
+    assert "제58조" in [h.doc.metadata["article"][:4] for h in refs]
+    assert len(refs) <= tmp_cfg["retrieval"]["ref_expansion"]["max_refs"]
+
+    off = {**cfg, "retrieval": {**cfg["retrieval"], "ref_expansion": {"enabled": False}}}
+    res_off = _pipe(off).retrieve("구직급여의 수급 요건")
+    assert not any(h.ref_from for h in res_off.hits)
 
 
 def test_ask_marks_insufficient_answer(tmp_cfg):

@@ -18,6 +18,7 @@ from src.llm.llm_client import build_llm, response_text
 from src.prompts.prompt_templates import (
     INSUFFICIENT_EVIDENCE, build_prompt, detect_language, format_context, source_label,
 )
+from src.retrieval.ref_expander import RefExpander, article_key
 from src.retrieval.reranker import Reranker, build_reranker
 from src.retrieval.retriever import Hit, Retriever
 from src.vectordb.vector_store import VectorStore
@@ -58,6 +59,8 @@ def hit_to_source(index: int, hit: Hit, cited: bool | None = None) -> dict:
         "section": m.get("section") or None, "article": m.get("article") or None,
         "scores": {k: round(v, 6) for k, v in hit.scores.items()},
     }
+    if hit.ref_from:
+        out["ref_from"] = hit.ref_from
     if cited is not None:
         out["cited"] = cited
     return out
@@ -72,6 +75,7 @@ class RAGPipeline:
         self._llm = llm
         self.store = VectorStore(cfg, embeddings=embedder)
         self.retriever = Retriever(cfg, self.store)
+        self.ref_expander = RefExpander(cfg)
         self.prompt = build_prompt()
 
     # ------------------------------------------------------------ lazy models
@@ -126,7 +130,7 @@ class RAGPipeline:
             return RetrievalResult(query, [], bool(reranker), True, "검색 결과 없음")
 
         if reranker is None:
-            return RetrievalResult(query, hits[:final_k], False)
+            return RetrievalResult(query, self._expand_refs(query, hits[:final_k], where, None), False)
 
         ranked = reranker.rerank(query, [h.doc for h in hits], final_k)
         by_id = {h.chunk_id: h for h in hits}
@@ -141,7 +145,33 @@ class RAGPipeline:
         if min_score and final[0].scores["rerank_score"] < min_score:
             return RetrievalResult(query, final, True, True,
                                    f"최고 재정렬 점수 {final[0].scores['rerank_score']:.4f} < {min_score}")
-        return RetrievalResult(query, final, True)
+        return RetrievalResult(query, self._expand_refs(query, final, where, reranker), True)
+
+    def _expand_refs(self, query: str, hits: list[Hit], where: dict | None, reranker: Reranker | None) -> list[Hit]:
+        """최종 결과 조문이 참조하는 같은 법 조문을 덧붙인다 (retrieval.ref_expansion).
+
+        참조 조문은 맨 뒤가 아니라 그 조문을 참조한 조문 바로 뒤에 놓는다. LLM이 둘을 함께 읽도록 하기 위함이다.
+        """
+        if not self.ref_expander.enabled or not hits:
+            return hits
+        where = where if where is not None else self.retriever.default_filter
+        corpus = [d for d in self.retriever.corpus() if not where or all(d.metadata.get(k) == v for k, v in where.items())]
+        score_fn = getattr(reranker, "score", None)
+        added = self.ref_expander.expand(query, [h.doc for h in hits], corpus, score_fn)
+        children: dict[str, list[Hit]] = {}
+        for docs, ref_from, score in added:  # added는 점수 순
+            scores = {"rerank_score": score} if score is not None else {}
+            children.setdefault(ref_from, []).extend(Hit(d, dict(scores), ref_from=ref_from) for d in docs)
+        last = {article_key(h.doc.metadata): i for i, h in enumerate(hits)}  # 여러 조각이면 마지막 조각 뒤
+        out: list[Hit] = []
+        for i, h in enumerate(hits):
+            out.append(h)
+            key = article_key(h.doc.metadata)
+            if key in children and last[key] == i:
+                out.extend(children.pop(key))
+        for rest in children.values():  # 참조한 조문을 찾지 못한 경우 (예상 밖) 맨 뒤
+            out.extend(rest)
+        return out
 
     # --------------------------------------------------------------------- ask
     def ask(self, question: str, where: dict | None = None) -> Answer:
@@ -152,7 +182,8 @@ class RAGPipeline:
             return Answer(question, INSUFFICIENT_EVIDENCE[lang], [], True, False, result)
 
         docs = [h.doc for h in result.hits]
-        messages = self.prompt.format_messages(context=format_context(docs), question=question)
+        context = format_context(docs, [h.ref_from for h in result.hits])
+        messages = self.prompt.format_messages(context=context, question=question)
         text = response_text(self.llm.invoke(messages))
         cited = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
         sources = [hit_to_source(i, h, cited=i in cited) for i, h in enumerate(result.hits, 1)]
