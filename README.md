@@ -13,7 +13,7 @@
 | Chunking | 조 하나 = 청크 하나(`law_article_full`, 조문을 자르지 않음). 조문이 없는 문서는 800자/겹침 120자(**문자 수**) 재귀 분할 | 아래 "청킹" 참고 |
 | Embedding | `BAAI/bge-m3` (sentence-transformers, 1024차원, 최대 8192토큰) | 접두어 없음. 이전 기본값 `nlpai-lab/KoE5`는 `config.yaml`에서 모델·접두어를 바꿔 다시 쓸 수 있음 |
 | Vector DB | ChromaDB (로컬 영속, cosine) | `data/index/chroma` |
-| Retriever | **hybrid** = 벡터 검색 + `langchain_teddynote.retrievers.KiwiBM25Retriever`, RRF 결합 | `vector`, `bm25`로 바꿀 수 있음 |
+| Retriever | **hybrid** = 벡터 검색 + KiwiBM25Retriever, RRF 결합 | `vector`, `bm25`로 바꿀 수 있음 |
 | Reranker | `BAAI/bge-reranker-v2-m3` (CrossEncoder) | 후보 12개 → 상위 4개 |
 | LLM | `llm.provider`로 선택. 현재 **OpenAI `gpt-5.4-mini`**(`ChatOpenAI`) / 원래 지정: Upstage **Solar Mini 4.5** `solar-mini-4-5`(`ChatUpstage`) | 제공자 변경은 재색인 불필요 |
 | 실행 | CLI(`main.py`) + FastAPI(`src/api/routes.py`) + Streamlit(`ui/streamlit_app.py`) | |
