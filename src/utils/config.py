@@ -54,7 +54,9 @@ def load_config(path: str | os.PathLike | None = None, overrides: dict | None = 
 
 def _resolve_paths(cfg: dict, base_dir: Path) -> dict:
     cfg = copy.deepcopy(cfg)
-    for section, key in (("documents", "path"), ("vectordb", "persist_directory"), ("logging", "file")):
+    for section, key in (
+        ("documents", "path"), ("vectordb", "persist_directory"), ("logging", "file"), ("conversations", "path")
+    ):
         value = cfg.get(section, {}).get(key)
         if value and not Path(value).is_absolute():
             cfg[section][key] = str((base_dir / value).resolve())

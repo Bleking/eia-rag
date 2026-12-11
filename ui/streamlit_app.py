@@ -11,6 +11,8 @@ API 주소는 환경 변수 RAG_API_URL (기본 http://127.0.0.1:8000).
 - 오른쪽: 답변, 답변에 참조한 조항 (리랭커 관련도 순)
 """
 import os
+from uuid import UUID
+
 import requests
 import streamlit as st
 
@@ -43,9 +45,24 @@ if "result" not in st.session_state:
 def fill_example(text: str) -> None:
     st.session_state.question = text
 
+
+def start_new_conversation() -> None:
+    """URL의 conversation_id를 지워 다음 질문부터 새 대화로 시작한다. 입력칸과 이전 답변도 비운다."""
+    if "conversation_id" in st.query_params:
+        del st.query_params["conversation_id"]
+    st.session_state.question = ""
+    st.session_state.result = None
+
 def ask(question: str) -> dict:
+    payload = {"query": question}
+    conversation_id = st.query_params.get("conversation_id")
+    if conversation_id:
+        try:
+            payload["conversation_id"] = str(UUID(conversation_id))
+        except ValueError:
+            pass
     try:
-        resp = requests.post(f"{API_URL}/ask", json={"query": question}, timeout=180)
+        resp = requests.post(f"{API_URL}/ask", json=payload, timeout=180)
     except requests.RequestException as exc:
         return {"error": f"API 서버에 연결하지 못했습니다 ({API_URL}). `python main.py serve`가 실행 중인지 확인하세요.\n\n{exc}"}
     if resp.status_code != 200:
@@ -54,13 +71,19 @@ def ask(question: str) -> dict:
         except ValueError:
             detail = resp.text
         return {"error": f"요청 실패 ({resp.status_code}): {detail}"}
-    return resp.json()
+    result = resp.json()
+    if result.get("conversation_id"):
+        st.query_params["conversation_id"] = result["conversation_id"]
+    return result
 
 
 left, right = st.columns([2, 3], gap="large")
 
 with left:  # 왼쪽: 질문
-    st.subheader("질문")
+    head, new_btn = st.columns([3, 1], vertical_alignment="bottom")
+    head.subheader("질문")
+    new_btn.button("새 대화", key="new_conversation", on_click=start_new_conversation, use_container_width=True,
+                   help="이전 대화와 이어지지 않는 새 대화를 시작합니다.")
     st.text_area("질문 입력", key="question", height=140, label_visibility="collapsed",
                  placeholder="고용보험법에 관해 궁금한 점을 입력하세요.")
 

@@ -131,12 +131,27 @@ def test_ask_marks_insufficient_answer(tmp_cfg):
     assert ans.insufficient and ans.llm_called
 
 
-def test_api_endpoints(tmp_cfg):
+def test_api_endpoints(tmp_cfg, monkeypatch):
+    import json
+    import sqlite3
+    from contextlib import closing
+
     from fastapi.testclient import TestClient
 
     from src.api import routes
 
-    pipe = _pipe(tmp_cfg, llm=RecordingChatModel(responses=["소정급여일수는 120일부터 270일까지입니다 [1]."]))
+    first_answer = "소정급여일수는 120일부터 270일까지입니다 [1]."
+    rewritten = "소정급여일수를 어떻게 정하나요?"
+    llm = RecordingChatModel(responses=[first_answer, rewritten, "소정급여일수는 가입기간에 따라 달라집니다 [1]."])
+    pipe = _pipe(tmp_cfg, llm=llm)
+    queries = []
+    retrieve = pipe.retrieve
+
+    def record_query(query, where=None):
+        queries.append(query)
+        return retrieve(query, where=where)
+
+    monkeypatch.setattr(pipe, "retrieve", record_query)
     routes.set_pipeline(pipe)
     try:
         client = TestClient(routes.app)
@@ -145,8 +160,30 @@ def test_api_endpoints(tmp_cfg):
         assert client.get("/health").json()["chunks"] > 0
         r = client.post("/retrieve", json={"query": "소정급여일수"}).json()
         assert r["results"] and r["results"][0]["text"]
+        queries.clear()
         a = client.post("/ask", json={"query": "소정급여일수는?"}).json()
         assert a["llm_called"] and a["sources"][0]["cited"]
+        followup = "그럼 어떻게 정해?"
+        b = client.post("/ask", json={"query": followup, "conversation_id": a["conversation_id"]}).json()
+        assert a["conversation_id"] == b["conversation_id"]
+        assert a["turn_id"] < b["turn_id"]
+        assert queries == ["소정급여일수는?", rewritten]
+        assert len(llm.received) == 3
+        assert first_answer in llm.received[1][-1].content
+        assert followup in llm.received[1][-1].content
+        assert followup in llm.received[2][-1].content
+        assert b["question"] == followup
+        with closing(sqlite3.connect(tmp_cfg["conversations"]["path"])) as db:
+            rows = db.execute(
+                "SELECT id, conversation_id, question, answer, context FROM conversation_turns ORDER BY id"
+            ).fetchall()
+        assert [
+            (turn_id, conversation_id, question, answer, json.loads(context))
+            for turn_id, conversation_id, question, answer, context in rows
+        ] == [
+            (turn["turn_id"], turn["conversation_id"], turn["question"], turn["answer"], turn["sources"])
+            for turn in (a, b)
+        ]
     finally:
         routes.set_pipeline(None)
 
@@ -174,3 +211,22 @@ def test_real_models_no_evidence_skips_llm(tmp_cfg):
     assert ans.answer == INSUFFICIENT_EVIDENCE["ko"]
     ans_en = pipe.ask("What is the capital of France?")
     assert ans_en.answer == INSUFFICIENT_EVIDENCE["en"]
+
+
+def test_followup_log_shows_previous_question_and_rewrite(tmp_cfg, caplog):
+    import json
+    import logging
+
+    llm = RecordingChatModel(responses=["구직급여는 하루에 얼마를 받나요?", "구직급여일액은 기초일액의 100분의 60입니다 [1]."])
+    pipe = _pipe(tmp_cfg, llm=llm)
+    pipe.ingest()
+    history = "\n".join(json.dumps(t, ensure_ascii=False) for t in (
+        {"question": "실업급여 종류는?", "answer": "…"},
+        {"question": "구직급여를 받으려면 어떤 요건이 필요해?", "answer": "…"},
+    ))
+    with caplog.at_level(logging.INFO, logger="src.pipeline"):
+        pipe.ask("그럼 하루에 얼마나 받아?", history=history)
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("후속 질문"))
+    assert line == ("후속 질문: '구직급여를 받으려면 어떤 요건이 필요해?' → '그럼 하루에 얼마나 받아?'"
+                    " | 검색 질의: '구직급여는 하루에 얼마를 받나요?'")
+    assert "answer" not in line  # 이전 답변은 로그에 남기지 않는다

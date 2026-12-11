@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -16,7 +17,7 @@ from src.embeddings.embedder import build_embedder
 from src.ingestion.loader import DocumentLoader
 from src.llm.llm_client import build_llm, response_text
 from src.prompts.prompt_templates import (
-    INSUFFICIENT_EVIDENCE, build_prompt, detect_language, format_context, source_label,
+    INSUFFICIENT_EVIDENCE, QUERY_REWRITE_PROMPT, build_prompt, detect_language, format_context, source_label,
 )
 from src.retrieval.ref_expander import RefExpander, article_key
 from src.retrieval.reranker import Reranker, build_reranker
@@ -26,6 +27,22 @@ from src.vectordb.vector_store import VectorStore
 logger = logging.getLogger(__name__)
 
 _UNSET = object()
+
+
+def _short(text: str, limit: int = 80) -> str:
+    """로그용으로 한 줄로 줄인 질문."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _last_question(history: str) -> str:
+    """이전 대화(JSONL, 시간순)에서 직전 질문을 꺼낸다."""
+    for line in reversed(history.splitlines()):
+        try:
+            return str(json.loads(line).get("question") or "")
+        except (ValueError, AttributeError):
+            continue
+    return ""
 
 
 class IndexNotReadyError(RuntimeError):
@@ -174,8 +191,17 @@ class RAGPipeline:
         return out
 
     # --------------------------------------------------------------------- ask
-    def ask(self, question: str, where: dict | None = None) -> Answer:
-        result = self.retrieve(question, where=where)
+    def ask(self, question: str, where: dict | None = None, *, history: str = "") -> Answer:
+        search_query = question
+        if history:
+            self._ensure_index()
+            rewrite_messages = QUERY_REWRITE_PROMPT.format_messages(history=history, question=question)
+            search_query = response_text(self.llm.invoke(rewrite_messages)) or question
+            rewritten = (f"'{_short(search_query)}'" if search_query.strip() != question.strip()
+                         else "(재작성 없음: 현재 질문 그대로)")
+            logger.info("후속 질문: '%s' → '%s' | 검색 질의: %s",
+                        _short(_last_question(history)), _short(question), rewritten)
+        result = self.retrieve(search_query, where=where)
         lang = detect_language(question)
         if result.insufficient:
             logger.info("근거 부족으로 LLM 호출 생략: %s", result.reason)
@@ -183,7 +209,10 @@ class RAGPipeline:
 
         docs = [h.doc for h in result.hits]
         context = format_context(docs, [h.ref_from for h in result.hits])
-        messages = self.prompt.format_messages(context=context, question=question)
+        messages = self.prompt.format_messages(
+            context=context, question=question,
+            conversation_context=f"이전 대화(JSONL):\n{history}\n\n" if history else "",
+        )
         text = response_text(self.llm.invoke(messages))
         cited = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
         sources = [hit_to_source(i, h, cited=i in cited) for i, h in enumerate(result.hits, 1)]

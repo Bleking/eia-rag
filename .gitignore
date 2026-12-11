@@ -10,6 +10,7 @@ data/raw/*
 !data/raw/.gitkeep
 # 로컬 인덱스
 data/index/
+data/conversations.sqlite3*
 tests/.index/
 # 생성 로그
 logs/

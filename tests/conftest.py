@@ -43,5 +43,6 @@ def tmp_cfg(tmp_path):
     return load_config(TEST_CONFIG, overrides={
         "documents": {"path": str(docs)},
         "vectordb": {"persist_directory": str(tmp_path / "index")},
+        "conversations": {"path": str(tmp_path / "conversations.sqlite3")},
         "logging": {"file": None},
     })
