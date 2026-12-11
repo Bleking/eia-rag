@@ -12,6 +12,8 @@ embedding:
   passage_prefix: "passage: "
   batch_size: 16
 
-reranker:
+reranker:                        # 이전 기본값 재현을 위해 로컬 bge 리랭커 고정
+  provider: huggingface
+  model: BAAI/bge-reranker-v2-m3
   max_length: 512
   batch_size: 8

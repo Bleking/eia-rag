@@ -11,10 +11,10 @@
 |---|---|---|
 | Document Loader | `PyPDFLoader(mode="page", extraction_mode="layout")` | `.txt`, `.md`도 로드 (Markdown은 제목 구조 보존) |
 | Chunking | 조 하나 = 청크 하나(`law_article_full`, 조문을 자르지 않음). 조문이 없는 문서는 800자/겹침 120자(**문자 수**) 재귀 분할 | 아래 "청킹" 참고 |
-| Embedding | `BAAI/bge-m3` (sentence-transformers, 1024차원, 최대 8192토큰) | 접두어 없음. 이전 기본값 `nlpai-lab/KoE5`는 `config.yaml`에서 모델·접두어를 바꿔 다시 쓸 수 있음 |
+| Embedding | OpenAI `text-embedding-3-small` (API, `OPENAI_API_KEY`, 1536차원, 최대 8,191토큰) | **교체 가능**: 로컬 `BAAI/bge-m3`, `nlpai-lab/KoE5` (`embedding.provider: huggingface`). 바꾸면 재색인 필요. 아래 "임베딩·리랭커 모델 바꾸기" 참고 |
 | Vector DB | ChromaDB (로컬 영속, cosine) | `data/index/chroma` |
 | Retriever | **hybrid** = 벡터 검색 + KiwiBM25Retriever, RRF 결합 | `vector`, `bm25`로 바꿀 수 있음 |
-| Reranker | `BAAI/bge-reranker-v2-m3` (CrossEncoder) | 후보 12개 → 상위 4개 |
+| Reranker | Cohere `rerank-v3.5` (API, `COHERE_API_KEY`) | 후보 12개 → 상위 4개. **교체 가능**: 로컬 `BAAI/bge-reranker-v2-m3` (`reranker.provider: huggingface`, 재색인 불필요) |
 | LLM | `llm.provider`로 선택. 현재 **OpenAI `gpt-5.4-mini`**(`ChatOpenAI`) / 원래 지정: Upstage **Solar Mini 4.5** `solar-mini-4-5`(`ChatUpstage`) | 제공자 변경은 재색인 불필요 |
 | 실행 | CLI(`main.py`) + FastAPI(`src/api/routes.py`) + Streamlit(`ui/streamlit_app.py`) | |
 
@@ -22,13 +22,13 @@
 
 ### 기본값과 변경 사항
 - **청킹**: 법령 질문에는 해당 조문 전체가 빠짐없이 전달되어야 하므로 기본값은 `strategy: law_article_full`입니다.
-  - 조문 하나를 길이와 상관없이 청크 하나로 만듭니다. 가장 긴 조문(제77조의8)도 약 1,350토큰이라 BGE-M3(8192토큰)와 리랭커(`max_length: 2048`)가 자르지 않고 처리합니다.
+  - 조문 하나를 길이와 상관없이 청크 하나로 만듭니다. 가장 긴 조문(제77조의8)도 약 1,350토큰이라 임베딩(text-embedding-3-small 8,191토큰, BGE-M3 8,192토큰)과 리랭커(Cohere `max_tokens_per_doc: 4096`, bge `max_length: 2048`)가 자르지 않고 처리합니다. 입력 한도가 512토큰인 KoE5는 긴 조문의 뒷부분이 잘리므로 `law_article`(분할) 전략과 함께 씁니다.
   - "제N조(제목)" 줄마다 끊고, 장·절 제목(`제4장 실업급여 > 제2절 구직급여`)을 청크 머리와 메타데이터(`chapter`, `section`, `article`)에 붙입니다.
   - `strategy: law_article`을 쓰면 800자가 넘는 조문만 항(①②…)과 줄바꿈을 우선해 재귀 분할합니다. 겹침은 120자이고, 뒷조각에는 `제N조(…) (계속)`을 붙입니다.
   - 페이지를 이어 붙인 뒤 나누므로, 페이지 경계를 넘는 조문도 한 청크가 됩니다. 이 경우 `page`와 `page_end`를 모두 기록합니다.
   - 조문이 2개 미만인 문서(일반 텍스트, Markdown)는 제목 → 문단 → 줄바꿈 → 문장 순의 재귀 분할을 씁니다.
-- **검색**: Retriever로 KiwiBM25와 벡터 DB(BGE-M3)가 함께 지정되어 기본값을 `hybrid`로 정했습니다. 법령 질의는 "구직급여일액", "소정급여일수"처럼 용어가 정확히 일치하는 경우가 많아 BM25가 도움이 됩니다. KiwiBM25 인덱스는 Chroma 컬렉션의 청크로 메모리에 만듭니다.
-- **근거 부족 판정**: 재정렬 최고 점수가 `reranker.min_score`(기본 0.05)보다 낮으면 LLM을 호출하지 않고 "확인 가능한 근거가 부족합니다"라고 답합니다. LLM도 프롬프트 규칙에 따라 같은 문장으로 답할 수 있습니다.
+- **검색**: Retriever로 KiwiBM25와 벡터 검색이 함께 지정되어 기본값을 `hybrid`로 정했습니다. 법령 질의는 "구직급여일액", "소정급여일수"처럼 용어가 정확히 일치하는 경우가 많아 BM25가 도움이 됩니다. KiwiBM25 인덱스는 Chroma 컬렉션의 청크로 메모리에 만듭니다.
+- **근거 부족 판정**: 재정렬 최고 점수가 `reranker.min_score`(Cohere 기본 0.2, bge 0.05)보다 낮으면 LLM을 호출하지 않고 "확인 가능한 근거가 부족합니다"라고 답합니다. LLM도 프롬프트 규칙에 따라 같은 문장으로 답할 수 있습니다.
 - **머리말·꼬리말 제거**: law.go.kr PDF의 `법제처 N 국가법령정보센터` 줄을 지웁니다(`documents.strip_line_patterns`).
 
 ### LLM 제공자 바꾸기
@@ -36,9 +36,34 @@
 - OpenAI: `provider: openai`, `model: gpt-5.4-mini`, `temperature: null` (GPT-5 계열은 temperature를 보내지 않음), `reasoning_effort: low`
 - Upstage: `provider: upstage`, `model: solar-mini-4-5`, `temperature: 0.1`, `reasoning_effort: null`
 
+### 임베딩·리랭커 모델 바꾸기
+임베딩과 리랭커는 코드 수정 없이 `config.yaml`의 `provider`·`model`만 바꿔 교체할 수 있습니다. 설정 파일 전체를 바꾸지 않고 비교용 설정 파일을 `--config`로 지정해도 됩니다.
+
+**임베딩** (`embedding`)
+
+| 모델 | 설정 | 실행 위치 | 비고 |
+|---|---|---|---|
+| `text-embedding-3-small` (현재) | `provider: openai` | OpenAI API (`OPENAI_API_KEY`) | 1536차원, 8,191토큰. 접두어·`device`·`batch_size`는 쓰지 않음. `dimensions`로 차원 축소 가능 |
+| `BAAI/bge-m3` | `provider: huggingface`, `query_prefix: ""`, `passage_prefix: ""` | 로컬 (GPU 권장, 약 2.3GB) | 1024차원, 8,192토큰. 예: `config.bge-m3.yaml` |
+| `nlpai-lab/KoE5` | `provider: huggingface`, `query_prefix: "query: "`, `passage_prefix: "passage: "` | 로컬 | 1024차원, **512토큰**. `chunking.strategy: law_article` 권장. 예: `config.koe5.yaml` |
+
+- 임베딩 모델·접두어·`dimensions`를 바꾸면 인덱스 지문이 바뀌어 **새 컬렉션에 다시 색인**해야 합니다(`python main.py ingest`). 이전 컬렉션은 지우지 않으므로 되돌리면 다시 색인하지 않고 그대로 씁니다.
+- 접두어는 모델마다 다릅니다. E5 계열(KoE5)은 반드시 붙이고, BGE-M3·OpenAI는 비워 둡니다. 잘못 두면 오류 없이 검색 품질만 떨어집니다.
+
+**리랭커** (`reranker`)
+
+| 모델 | 설정 | 실행 위치 | `min_score` (근거 부족 기준) |
+|---|---|---|---|
+| `rerank-v3.5` (현재) | `provider: cohere`, `max_tokens_per_doc: 4096` | Cohere API (`COHERE_API_KEY`) | 0.2 (잠정값) |
+| `BAAI/bge-reranker-v2-m3` | `provider: huggingface`, `max_length: 2048`, `batch_size: 4` | 로컬 (GPU 권장, 약 2.2GB) | 0.05 |
+
+- 리랭커는 인덱스 지문에 들어가지 않아 **재색인 없이** 바로 바뀝니다. 예: `python main.py --config config.bge-reranker.yaml ask "질문"`
+- 제공자마다 점수 분포가 달라서 `min_score`를 함께 바꿔야 합니다. 그대로 두면 근거 부족 판정이 지나치게 엄격하거나 느슨해집니다.
+- 바꾼 뒤에는 `python scripts/eval_retrieval.py --configs config.yaml <비교 설정>`으로 검색 결과를 비교할 수 있습니다.
+
 ## 설치
 
-Python 3.12 기준입니다. GPU(CUDA)가 있으면 임베딩과 리랭커가 fp16으로 실행되고, 없으면 CPU를 씁니다.
+Python 3.12 기준입니다. 로컬 모델(`provider: huggingface`)을 쓸 때 GPU(CUDA)가 있으면 fp16으로 실행되고, 없으면 CPU를 씁니다.
 
 ```powershell
 python -m venv .venv
@@ -48,7 +73,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cu124
 pip install -r requirements.txt
 ```
 
-처음 실행할 때 Hugging Face에서 BGE-M3(약 2.3GB)와 bge-reranker-v2-m3(약 2.2GB)를 내려받습니다.
+기본 설정은 임베딩(OpenAI)과 리랭커(Cohere) 모두 API를 쓰므로 모델을 내려받지 않습니다. `.env`에 `OPENAI_API_KEY`와 `COHERE_API_KEY`가 필요합니다. 로컬 모델로 바꾸면 처음 실행할 때 Hugging Face에서 내려받습니다(BGE-M3 약 2.3GB, bge-reranker-v2-m3 약 2.2GB).
 
 ## 환경 변수
 
@@ -56,12 +81,17 @@ pip install -r requirements.txt
 
 | 이름 | 용도 |
 |---|---|
-| `OPENAI_API_KEY` | `llm.provider: openai`일 때 (`ask`에서만 필요. `ingest`와 `retrieve`는 키 없이 동작) |
+| `OPENAI_API_KEY` | `llm.provider: openai` 또는 `embedding.provider: openai`일 때. 임베딩이 OpenAI면 `ingest`·`retrieve`에도 필요 |
+| `COHERE_API_KEY` | `reranker.provider: cohere`일 때 (`retrieve`·`ask`에서 필요) |
 | `UPSTAGE_API_KEY` | `llm.provider: upstage`일 때 (Solar Mini 4.5) |
 | `RAG_CONFIG` | (선택) 다른 설정 파일 경로 |
 | `RAG_API_URL` | (선택) Streamlit이 호출할 API 주소, 기본 `http://127.0.0.1:8000` |
 
-**외부로 전송되는 데이터**: `ask`를 실행하면 질문과, 검색된 최종 청크 4개의 본문·출처 표기(파일명, 장·절·조, 쪽)가 설정한 LLM 제공자(OpenAI 또는 Upstage) API로 전송됩니다. 임베딩과 재정렬은 로컬에서 실행되어 외부로 보내지 않습니다(모델 파일 다운로드만 Hugging Face에서 받습니다).
+**외부로 전송되는 데이터** (기본 설정 기준)
+- 임베딩(OpenAI): `ingest` 때 모든 청크 본문, 질문할 때마다 검색 질의
+- 재정렬(Cohere): 질문할 때마다 질의와 후보 청크 본문(최대 12개, 참조 조문 확장 시 추가)
+- LLM(OpenAI 또는 Upstage): `ask` 때 질문, 이전 대화(후속 질문일 때), 최종 청크 본문과 출처 표기(파일명, 장·절·조, 쪽)
+- 임베딩·리랭커를 `provider: huggingface`로 바꾸면 해당 단계는 로컬에서 실행되어 외부로 보내지 않습니다(모델 파일 다운로드만 Hugging Face에서 받습니다).
 
 ## 문서 배치
 
@@ -105,7 +135,7 @@ streamlit run ui/streamlit_app.py        # 다른 터미널에서 실행
 | `src/embeddings/embedder.py` | 문서/질의 임베딩(모델별 접두어 설정 지원) |
 | `src/vectordb/vector_store.py` | Chroma 저장·동기화(upsert + 이전 청크 삭제)·벡터 검색, 인덱스 지문 |
 | `src/retrieval/retriever.py` | vector / KiwiBM25 / hybrid(RRF), 메타데이터 필터 |
-| `src/retrieval/reranker.py` | bge-reranker-v2-m3 재정렬 |
+| `src/retrieval/reranker.py` | 재정렬 (Cohere API / 로컬 bge-reranker-v2-m3) |
 | `src/prompts/prompt_templates.py` | 답변 규칙, 문맥·출처 표기, 근거 부족 문구 |
 | `src/llm/llm_client.py` | Upstage(ChatUpstage) 연결 |
 | `src/pipeline.py` | ingest / retrieve / ask 조립 |
@@ -121,7 +151,7 @@ streamlit run ui/streamlit_app.py        # 다른 터미널에서 실행
 ```powershell
 python tests/fixtures/make_fixtures.py         # 가상 문서 생성 (테스트 실행 시 없으면 자동 생성)
 pytest                                         # 대역(해시 임베딩·가짜 LLM)으로 흐름 검증
-pytest --run-models                            # 실제 BGE-M3 + bge-reranker로 검색·근거부족 판정 검증
+pytest --run-models                            # 실제 임베딩(config.yaml 기준, 현재 OpenAI) + 로컬 bge-reranker로 검색·근거부족 판정 검증
 python main.py --config tests/config.test.yaml ingest     # 실제 진입점으로 가상 문서 색인 (tests/.index)
 python main.py --config tests/config.test.yaml retrieve "구직급여 수급 요건"
 ```
@@ -164,7 +194,7 @@ python main.py --config tests/config.test.yaml retrieve "구직급여 수급 요
 
 제4장 실업급여에 관한 질문 20개(`eval/questions.yaml`)로 검색 단계만 비교했다(LLM 호출 없음).
 
-| 지표 | 이전 (KoE5 + 800자 분할 + 리랭커 512) | 현재 (BGE-M3 + 조 단위 + 리랭커 2048) |
+| 지표 | 이전 (KoE5 + 800자 분할 + 리랭커 512) | 개선 후 (BGE-M3 + 조 단위 + 리랭커 2048) |
 |---|---|---|
 | 정답 조문이 후보 12개 안에 듦 | 1.00 | 1.00 |
 | 정답 조문이 최종 4개 안에 듦 (hit@4) | 0.95 | **1.00** |

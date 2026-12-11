@@ -24,8 +24,10 @@ chunking:
   # 조문이 없는 문서(일반 텍스트/Markdown)는 자동으로 recursive로 처리한다.
 
 embedding:
-  provider: huggingface
-  model: BAAI/bge-m3             # 1024차원, 최대 8192토큰 (이전: nlpai-lab/KoE5, 512토큰)
+  provider: openai              # huggingface | openai  (openai 예시: config.openai-embed.yaml)
+  model: text-embedding-3-small  # 1536차원, 최대 8192토큰 (이전: nlpai-lab/KoE5, 512토큰)
+  # provider: huggingface          # huggingface | openai  (openai 예시: config.openai-embed.yaml)
+  # model: BAAI/bge-m3            # 1024차원, 최대 8192토큰 (이전: nlpai-lab/KoE5, 512토큰)
   query_prefix: ""               # BGE-M3 dense 검색은 접두어 없음 (KoE5는 "query: "/"passage: " 필요)
   passage_prefix: ""
   device: auto                   # auto | cuda | cpu
@@ -50,11 +52,23 @@ retrieval:
 
 reranker:
   enabled: true                  # false 이면 검색 상위 final_k 개를 바로 사용
-  model: BAAI/bge-reranker-v2-m3
-  device: auto
-  max_length: 2048               # 조 단위 청크를 자르지 않고 점수화 (최장 조문 약 1,350토큰)
-  batch_size: 4
-  min_score: 0.05                # 최고 재정렬 점수가 이보다 낮으면 근거 부족으로 보고 LLM을 호출하지 않음 (0이면 비활성)
+  # ── 현재: Cohere Rerank 3.5 (API, 환경 변수 COHERE_API_KEY 필요) ──
+  provider: cohere               # cohere | huggingface
+  model: rerank-v3.5
+  max_tokens_per_doc: 4096       # 문서당 최대 토큰 (최장 조문 약 1,350토큰이라 잘리지 않음)
+  timeout: 30                    # 요청 제한 시간(초)
+  max_retries: 3                 # 실패 시 재시도 횟수
+  min_score: 0.2                 # 최고 재정렬 점수가 이보다 낮으면 근거 부족으로 보고 LLM을 호출하지 않음 (0이면 비활성)
+                                 # ※ 잠정값. 점검 시 관련 질문 최고점 0.65~0.82, 무관 질문 0.03~0.09 (bge는 0.05)
+                                 #   평가셋으로 다시 맞출 것
+  # ── 로컬 bge-reranker-v2-m3로 되돌리려면: 위 provider~min_score 줄을 지우고 아래 주석을 해제 ──
+  # (또는 config.bge-reranker.yaml 사용: python main.py --config config.bge-reranker.yaml ask "질문")
+  # provider: huggingface
+  # model: BAAI/bge-reranker-v2-m3
+  # device: auto
+  # max_length: 2048             # 조 단위 청크를 자르지 않고 점수화 (최장 조문 약 1,350토큰)
+  # batch_size: 4
+  # min_score: 0.05
 
 llm:
   provider: openai               # upstage | openai
@@ -64,6 +78,10 @@ llm:
   max_tokens: 2048               # 추론 토큰도 포함되므로 너무 작으면 답변이 비어 있을 수 있음
   reasoning_effort: low          # null(생략) | none | minimal | low | medium | high  (모델마다 허용 값이 다름)
   timeout: 60
+
+conversations:
+  path: data/conversations.sqlite3
+  history_token_budget: 4096
 
 api:
   host: 127.0.0.1

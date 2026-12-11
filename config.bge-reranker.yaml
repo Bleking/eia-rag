@@ -1,0 +1,15 @@
+# 비교용 구성: 리랭커만 로컬 BAAI/bge-reranker-v2-m3 (CrossEncoder)로 바꾼다. 나머지는 config.yaml과 같다.
+#   python main.py --config config.bge-reranker.yaml ask "질문"
+#   python scripts/eval_retrieval.py --configs config.yaml config.bge-reranker.yaml
+# config.yaml의 값을 이어받고 아래 값만 덮어쓴다. 리랭커는 인덱스 지문에 들어가지 않아 같은 컬렉션을 쓴다.
+# 처음 실행할 때 Hugging Face에서 모델(약 2.2GB)을 내려받는다. API 키 필요 없음.
+extends: config.yaml
+
+reranker:
+  provider: huggingface
+  model: BAAI/bge-reranker-v2-m3
+  device: auto
+  max_length: 2048               # 조 단위 청크를 자르지 않고 점수화 (bge-reranker-v2-m3 최대 8,192)
+  batch_size: 4
+  min_score: 0.05                # bge sigmoid 점수 기준
+  # 아래 값은 huggingface 제공자에서 쓰지 않는다: max_tokens_per_doc, timeout, max_retries

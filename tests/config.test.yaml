@@ -7,3 +7,10 @@ vectordb:
   collection_prefix: test_law
 logging:
   file: null
+# --run-models 테스트는 bge-reranker 점수(min_score 0.05) 기준으로 작성되어 로컬 모델로 고정 (API 호출 없음)
+reranker:
+  provider: huggingface
+  model: BAAI/bge-reranker-v2-m3
+  device: auto
+  max_length: 2048
+  batch_size: 4

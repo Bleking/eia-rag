@@ -8,7 +8,7 @@ langchain-text-splitters>=1.2,<2
 langchain-community>=0.4.2,<0.5
 pypdf>=6.0
 
-# 임베딩·리랭커 (KoE5, bge-reranker-v2-m3)
+# 로컬 임베딩·리랭커 (KoE5, BGE-M3, bge-reranker-v2-m3)
 sentence-transformers>=5.0
 
 # 벡터 DB
@@ -19,9 +19,13 @@ langchain-teddynote==0.5.4
 kiwipiepy>=0.25
 rank-bm25>=0.2.2
 
+# 리랭커 API (reranker.provider: cohere)
+cohere>=5.13
+
 # LLM (llm.provider: upstage | openai)
 langchain-upstage>=0.7.7
 langchain-openai>=1.8
+tiktoken>=0.7
 
 # 실행: CLI 설정, API, UI
 pyyaml>=6.0

@@ -36,9 +36,19 @@ FINGERPRINT_KEYS = {
 }
 
 
+# 값이 있을 때만 지문에 넣는 키. 나중에 추가한 키라서, 값을 안 쓰는 기존 설정의 컬렉션 이름이 바뀌지 않게 한다.
+# - embedding.dimensions: OpenAI text-embedding-3 계열의 출력 차원 축소
+OPTIONAL_FINGERPRINT_KEYS = {
+    "embedding": ("dimensions",),
+}
+
+
 def index_fingerprint(cfg: dict) -> dict:
     """설정에서 FINGERPRINT_KEYS에 해당하는 값만 뽑아 {섹션: {키: 값}} 형태로 반환한다."""
-    return {sec: {k: cfg[sec].get(k) for k in keys} for sec, keys in FINGERPRINT_KEYS.items()}
+    fp = {sec: {k: cfg[sec].get(k) for k in keys} for sec, keys in FINGERPRINT_KEYS.items()}
+    for sec, keys in OPTIONAL_FINGERPRINT_KEYS.items():
+        fp[sec].update({k: cfg[sec][k] for k in keys if cfg[sec].get(k) is not None})
+    return fp
 
 def collection_name(cfg: dict) -> str:
     """지문의 SHA-1 해시 앞 8자리를 붙인 컬렉션 이름을 만든다. 예: rag_1a2b3c4d

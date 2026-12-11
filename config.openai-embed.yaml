@@ -1,0 +1,14 @@
+# 비교용 구성: OpenAI text-embedding-3-small + 조 단위 청킹(조 하나 = 청크 하나)
+#   python main.py --config config.openai-embed.yaml ingest
+#   python main.py --config config.openai-embed.yaml ask "질문"
+#   python scripts/eval_retrieval.py --configs config.yaml config.openai-embed.yaml
+# config.yaml의 값을 이어받고 아래 값만 덮어쓴다. 인덱스 지문이 달라 별도 컬렉션에 색인된다.
+# 환경 변수 OPENAI_API_KEY 필요 (.env). 색인할 때 모든 청크, 질문할 때마다 질의 1건씩 API를 호출한다.
+extends: config.yaml
+
+embedding:
+  provider: openai
+  model: text-embedding-3-small  # 1536차원, 최대 입력 8,191토큰 (고용보험법 최장 조문 약 1,350토큰이라 잘리지 않음)
+  # dimensions: 512              # (선택) 차원 축소. 바꾸면 새 컬렉션에 다시 색인된다
+  # request_batch_size: 1000     # (선택) 요청 한 번에 묶는 텍스트 수 (기본 1000)
+  # 아래 값은 openai 제공자에서 쓰지 않는다: query_prefix, passage_prefix, device, batch_size, normalize(이미 정규화되어 나옴)

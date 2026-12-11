@@ -13,6 +13,6 @@ embedding:
   passage_prefix: ""
   batch_size: 4                  # 긴 조문을 한 번에 임베딩하므로 작게
 
-reranker:
+reranker:                        # 아래 값은 provider: huggingface(bge-reranker)일 때만 쓰인다
   max_length: 2048               # bge-reranker-v2-m3는 최대 8,192. 조 전체를 보고 재정렬
   batch_size: 4
